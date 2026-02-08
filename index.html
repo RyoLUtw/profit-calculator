@@ -42,7 +42,7 @@
     }
     .tab.active { background: #2f5cff; color: #fff; border-color: #2f5cff; }
     .tableWrap { margin-top: 12px; overflow: auto; border-radius: 12px; border: 1px solid #e6e8ef; background: #fff; }
-    table { width: 100%; border-collapse: collapse; min-width: 920px; }
+    table { width: 100%; border-collapse: collapse; min-width: 980px; }
     th, td { padding: 10px 12px; border-bottom: 1px solid #eef0f5; font-size: 13px; }
     th { background: #f7f8ff; text-align: left; position: sticky; top: 0; z-index: 1; }
     tr:hover td { background: #fbfbff; }
@@ -74,6 +74,11 @@
         </div>
 
         <div class="field">
+          <label>起始本金 / Initial principal</label>
+          <input id="initialPrincipal" type="number" step="1" value="0" />
+        </div>
+
+        <div class="field">
           <label>起始年紀 / Starting age</label>
           <input id="startAge" type="number" step="1" value="25" />
         </div>
@@ -86,7 +91,7 @@
         <div class="field">
           <label>利息計算時間點 / When interest is applied</label>
           <select id="interestTiming">
-            <option value="end">期末計息 (apply after contributions in that period)</option>
+            <option value="end" selected>期末計息 (apply after contributions in that period)</option>
             <option value="begin">期初計息 (apply before contributions in that period)</option>
           </select>
         </div>
@@ -112,8 +117,9 @@
       <div class="stats" id="stats"></div>
 
       <div class="note">
-        <b>Assumption / 假設：</b>「單次利率」是<strong>每個複利期</strong>的利率（例如每 3 個月複利一次，0.02 表示每 3 個月 +2%）。
-        每個月投入金額會在每個月加入資產；利息在每個複利期邊界套用一次。
+        <b>Assumption / 假設：</b>
+        「單次利率」是<strong>每個複利期</strong>的利率（例如每 3 個月複利一次，0.02 表示每 3 個月 +2%）。
+        「起始本金」會從第一期開始參與複利；每個月投入金額會在每個月加入資產；利息在每個複利期邊界套用一次。
       </div>
 
       <div class="tabs">
@@ -168,6 +174,7 @@
     const freqMonths = Math.max(1, Math.floor(safeNum($("freqMonths").value)));
     const rate = safeNum($("rate").value);
     const monthly = Math.max(0, safeNum($("monthly").value));
+    const initialPrincipal = Math.max(0, safeNum($("initialPrincipal").value));
     const startAge = safeNum($("startAge").value);
     const years = Math.max(1, Math.floor(safeNum($("years").value)));
     const timing = $("interestTiming").value; // "end" | "begin"
@@ -176,8 +183,9 @@
     const totalMonths = years * 12;
     const periods = Math.ceil(totalMonths / freqMonths);
 
-    let balance = 0;
-    let totalPrincipal = 0;
+    // 起始本金：會參與複利，也算入本金
+    let balance = initialPrincipal;
+    let totalPrincipal = initialPrincipal;
 
     const perPeriodRows = [];
     const yearly = new Map(); // yearIndex -> aggregate
@@ -194,25 +202,22 @@
       let interest = 0;
 
       if (timing === "begin") {
-        // Interest first
         interest = balance * rate;
         balance += interest;
       }
 
-      // Contributions during the months of this period
+      // Monthly contributions inside the period
       const contribution = monthly * monthsInThisPeriod;
       totalPrincipal += contribution;
       balance += contribution;
 
       if (timing === "end") {
-        // Interest after contributions
         interest = balance * rate;
         balance += interest;
       }
 
       const balanceAfter = balance;
 
-      // Store per-period row
       perPeriodRows.push({
         period: p,
         months: `${startMonth}–${endMonth}`,
@@ -225,7 +230,6 @@
         balanceAfter
       });
 
-      // Yearly aggregate (use investYear bucket based on endMonth)
       if (!yearly.has(investYear)) {
         yearly.set(investYear, {
           year: investYear,
@@ -238,14 +242,12 @@
       const y = yearly.get(investYear);
       y.contrib += contribution;
       y.interest += interest;
-      // If multiple periods end in same year, keep latest endBalance/endAge
       y.endBalance = balanceAfter;
       y.endAge = ageAtPeriod;
     }
 
     const totalInterest = balance - totalPrincipal;
 
-    // Stats
     $("stats").innerHTML = `
       <div class="stat">
         <div class="k">總本金 / Total principal</div>
@@ -261,11 +263,9 @@
       </div>
     `;
 
-    // Render current tab
     const activeTab = document.querySelector(".tab.active")?.dataset?.tab || "period";
     renderTable(activeTab, perPeriodRows, Array.from(yearly.values()).sort((a,b)=>a.year-b.year), decimals);
 
-    // CSV hooks
     $("csvPeriodBtn").onclick = () => {
       const header = ["Period", "Months", "投資年度(Year #)", "該期年紀(Age)", "每期投入(Contribution)", "總本金(Total Principal)", "每期利息(Interest)", "Balance Before", "Balance After"];
       const rows = perPeriodRows.map(r => [
@@ -328,7 +328,6 @@
       return;
     }
 
-    // Yearly
     wrap.innerHTML = `
       <table>
         <thead>
@@ -355,7 +354,6 @@
     `;
   }
 
-  // Tabs
   document.querySelectorAll(".tab").forEach(btn => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
@@ -364,12 +362,13 @@
     });
   });
 
-  // Buttons
   $("calcBtn").addEventListener("click", calculate);
+
   $("resetBtn").addEventListener("click", () => {
     $("freqMonths").value = 3;
     $("rate").value = 0.02;
     $("monthly").value = 5000;
+    $("initialPrincipal").value = 0;
     $("startAge").value = 25;
     $("years").value = 20;
     $("interestTiming").value = "end";
@@ -377,13 +376,11 @@
     calculate();
   });
 
-  // Auto-calc on change
-  ["freqMonths","rate","monthly","startAge","years","interestTiming","decimals"].forEach(id => {
+  ["freqMonths","rate","monthly","initialPrincipal","startAge","years","interestTiming","decimals"].forEach(id => {
     $(id).addEventListener("input", () => calculate());
     $(id).addEventListener("change", () => calculate());
   });
 
-  // Initial render
   calculate();
 })();
 </script>
