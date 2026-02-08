@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>複利效果計算器 (Compound Calculator)</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, "Segoe UI", Arial, "Noto Sans TC", sans-serif; }
+    body { margin: 0; background: #f6f7fb; color: #111; }
+    .wrap { max-width: 1100px; margin: 24px auto; padding: 0 16px 40px; }
+    .card {
+      background: white; border-radius: 14px; padding: 18px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.08);
+    }
+    h1 { font-size: 20px; margin: 0 0 12px; }
+    .grid { display: grid; gap: 12px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    label { font-size: 12px; color: #333; }
+    input, select {
+      padding: 10px 12px; border-radius: 10px; border: 1px solid #d6d9e0;
+      font-size: 14px; outline: none;
+    }
+    input:focus { border-color: #6b7cff; box-shadow: 0 0 0 3px rgba(107,124,255,0.15); }
+    .row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+    button {
+      border: 0; padding: 10px 14px; border-radius: 10px;
+      cursor: pointer; font-weight: 600;
+    }
+    .primary { background: #2f5cff; color: white; }
+    .ghost { background: #eef1ff; color: #2f5cff; }
+    .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+    .stat {
+      background: #fafbff; border: 1px solid #eceffd; border-radius: 12px; padding: 12px;
+    }
+    .stat .k { font-size: 12px; color: #444; }
+    .stat .v { font-size: 18px; font-weight: 800; margin-top: 6px; }
+    .note { font-size: 12px; color: #555; margin-top: 10px; line-height: 1.5; }
+    .tabs { margin-top: 18px; display: flex; gap: 8px; }
+    .tab {
+      padding: 8px 10px; border-radius: 10px; border: 1px solid #dfe3ff;
+      background: #fff; cursor: pointer; font-weight: 700; font-size: 13px;
+    }
+    .tab.active { background: #2f5cff; color: #fff; border-color: #2f5cff; }
+    .tableWrap { margin-top: 12px; overflow: auto; border-radius: 12px; border: 1px solid #e6e8ef; background: #fff; }
+    table { width: 100%; border-collapse: collapse; min-width: 920px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid #eef0f5; font-size: 13px; }
+    th { background: #f7f8ff; text-align: left; position: sticky; top: 0; z-index: 1; }
+    tr:hover td { background: #fbfbff; }
+    .right { text-align: right; }
+    .muted { color: #666; }
+    .footerBtns { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+    @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, minmax(0,1fr)); } .stats { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>複利效果計算器 <span class="muted">(Compound Growth Web App)</span></h1>
+
+      <div class="grid">
+        <div class="field">
+          <label>複利頻率（以月為單位） / Compounding frequency (months)</label>
+          <input id="freqMonths" type="number" min="1" step="1" value="3" />
+        </div>
+
+        <div class="field">
+          <label>單次利率（每期） / Rate per compounding period</label>
+          <input id="rate" type="number" step="0.0001" value="0.02" />
+        </div>
+
+        <div class="field">
+          <label>每個月投入金額 / Monthly contribution</label>
+          <input id="monthly" type="number" step="1" value="5000" />
+        </div>
+
+        <div class="field">
+          <label>起始年紀 / Starting age</label>
+          <input id="startAge" type="number" step="1" value="25" />
+        </div>
+
+        <div class="field">
+          <label>投資年數 / Investment years</label>
+          <input id="years" type="number" min="1" step="1" value="20" />
+        </div>
+
+        <div class="field">
+          <label>利息計算時間點 / When interest is applied</label>
+          <select id="interestTiming">
+            <option value="end">期末計息 (apply after contributions in that period)</option>
+            <option value="begin">期初計息 (apply before contributions in that period)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label>顯示金額小數位 / Decimal places</label>
+          <select id="decimals">
+            <option value="0">0</option>
+            <option value="2" selected>2</option>
+            <option value="4">4</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label>　</label>
+          <div class="row">
+            <button class="primary" id="calcBtn">Calculate</button>
+            <button class="ghost" id="resetBtn">Reset</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stats" id="stats"></div>
+
+      <div class="note">
+        <b>Assumption / 假設：</b>「單次利率」是<strong>每個複利期</strong>的利率（例如每 3 個月複利一次，0.02 表示每 3 個月 +2%）。
+        每個月投入金額會在每個月加入資產；利息在每個複利期邊界套用一次。
+      </div>
+
+      <div class="tabs">
+        <button class="tab active" data-tab="period">每期明細 (Per-period)</button>
+        <button class="tab" data-tab="year">年度彙總 (Yearly)</button>
+      </div>
+
+      <div class="tableWrap" id="tableWrap"></div>
+
+      <div class="footerBtns">
+        <button class="ghost" id="csvPeriodBtn">Export CSV (Per-period)</button>
+        <button class="ghost" id="csvYearBtn">Export CSV (Yearly)</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+
+  const fmt = (n, d) => {
+    if (!Number.isFinite(n)) return "-";
+    return n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+  };
+
+  function safeNum(x) {
+    const v = Number(x);
+    return Number.isFinite(v) ? v : 0;
+  }
+
+  function buildCSV(rows) {
+    const esc = (v) => {
+      const s = String(v ?? "");
+      if (/[",\n]/.test(s)) return `"${s.replaceAll('"', '""')}"`;
+      return s;
+    };
+    return rows.map(r => r.map(esc).join(",")).join("\n");
+  }
+
+  function downloadText(filename, text) {
+    const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(a.href);
+  }
+
+  function calculate() {
+    const freqMonths = Math.max(1, Math.floor(safeNum($("freqMonths").value)));
+    const rate = safeNum($("rate").value);
+    const monthly = Math.max(0, safeNum($("monthly").value));
+    const startAge = safeNum($("startAge").value);
+    const years = Math.max(1, Math.floor(safeNum($("years").value)));
+    const timing = $("interestTiming").value; // "end" | "begin"
+    const decimals = Math.max(0, Math.floor(safeNum($("decimals").value)));
+
+    const totalMonths = years * 12;
+    const periods = Math.ceil(totalMonths / freqMonths);
+
+    let balance = 0;
+    let totalPrincipal = 0;
+
+    const perPeriodRows = [];
+    const yearly = new Map(); // yearIndex -> aggregate
+
+    for (let p = 1; p <= periods; p++) {
+      const startMonth = (p - 1) * freqMonths + 1;
+      const endMonth = Math.min(p * freqMonths, totalMonths);
+      const monthsInThisPeriod = endMonth - startMonth + 1;
+
+      const investYear = Math.floor((endMonth - 1) / 12) + 1; // 1-based
+      const ageAtPeriod = startAge + (endMonth / 12);
+
+      const balanceBefore = balance;
+      let interest = 0;
+
+      if (timing === "begin") {
+        // Interest first
+        interest = balance * rate;
+        balance += interest;
+      }
+
+      // Contributions during the months of this period
+      const contribution = monthly * monthsInThisPeriod;
+      totalPrincipal += contribution;
+      balance += contribution;
+
+      if (timing === "end") {
+        // Interest after contributions
+        interest = balance * rate;
+        balance += interest;
+      }
+
+      const balanceAfter = balance;
+
+      // Store per-period row
+      perPeriodRows.push({
+        period: p,
+        months: `${startMonth}–${endMonth}`,
+        investYear,
+        ageAtPeriod,
+        contribution,
+        totalPrincipal,
+        interest,
+        balanceBefore,
+        balanceAfter
+      });
+
+      // Yearly aggregate (use investYear bucket based on endMonth)
+      if (!yearly.has(investYear)) {
+        yearly.set(investYear, {
+          year: investYear,
+          contrib: 0,
+          interest: 0,
+          endBalance: 0,
+          endAge: 0
+        });
+      }
+      const y = yearly.get(investYear);
+      y.contrib += contribution;
+      y.interest += interest;
+      // If multiple periods end in same year, keep latest endBalance/endAge
+      y.endBalance = balanceAfter;
+      y.endAge = ageAtPeriod;
+    }
+
+    const totalInterest = balance - totalPrincipal;
+
+    // Stats
+    $("stats").innerHTML = `
+      <div class="stat">
+        <div class="k">總本金 / Total principal</div>
+        <div class="v">${fmt(totalPrincipal, decimals)}</div>
+      </div>
+      <div class="stat">
+        <div class="k">總利息 / Total interest earned</div>
+        <div class="v">${fmt(totalInterest, decimals)}</div>
+      </div>
+      <div class="stat">
+        <div class="k">期末總資產 / Ending balance</div>
+        <div class="v">${fmt(balance, decimals)}</div>
+      </div>
+    `;
+
+    // Render current tab
+    const activeTab = document.querySelector(".tab.active")?.dataset?.tab || "period";
+    renderTable(activeTab, perPeriodRows, Array.from(yearly.values()).sort((a,b)=>a.year-b.year), decimals);
+
+    // CSV hooks
+    $("csvPeriodBtn").onclick = () => {
+      const header = ["Period", "Months", "投資年度(Year #)", "該期年紀(Age)", "每期投入(Contribution)", "總本金(Total Principal)", "每期利息(Interest)", "Balance Before", "Balance After"];
+      const rows = perPeriodRows.map(r => [
+        r.period, r.months, r.investYear, r.ageAtPeriod.toFixed(2),
+        r.contribution.toFixed(decimals), r.totalPrincipal.toFixed(decimals),
+        r.interest.toFixed(decimals), r.balanceBefore.toFixed(decimals), r.balanceAfter.toFixed(decimals)
+      ]);
+      downloadText("compound_per_period.csv", buildCSV([header, ...rows]));
+    };
+
+    $("csvYearBtn").onclick = () => {
+      const header = ["年度(Year #)", "年度投入(Contrib)", "年度利息(Interest)", "年末總資產(End Balance)", "年末年紀(End Age)"];
+      const yRows = Array.from(yearly.values()).sort((a,b)=>a.year-b.year).map(y => [
+        y.year,
+        y.contrib.toFixed(decimals),
+        y.interest.toFixed(decimals),
+        y.endBalance.toFixed(decimals),
+        y.endAge.toFixed(2)
+      ]);
+      downloadText("compound_yearly.csv", buildCSV([header, ...yRows]));
+    };
+  }
+
+  function renderTable(tab, perPeriodRows, yearlyRows, decimals) {
+    const wrap = $("tableWrap");
+
+    if (tab === "period") {
+      wrap.innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>期數<br/><span class="muted">Period</span></th>
+              <th>月份範圍<br/><span class="muted">Months</span></th>
+              <th>投資年度<br/><span class="muted">Year #</span></th>
+              <th>該期年紀<br/><span class="muted">Age</span></th>
+              <th class="right">每期投入<br/><span class="muted">Contribution</span></th>
+              <th class="right">總本金<br/><span class="muted">Total principal</span></th>
+              <th class="right">每期利息<br/><span class="muted">Interest</span></th>
+              <th class="right">期初資產<br/><span class="muted">Balance before</span></th>
+              <th class="right">期末資產<br/><span class="muted">Balance after</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            ${perPeriodRows.map(r => `
+              <tr>
+                <td>${r.period}</td>
+                <td>${r.months}</td>
+                <td>${r.investYear}</td>
+                <td>${r.ageAtPeriod.toFixed(2)}</td>
+                <td class="right">${fmt(r.contribution, decimals)}</td>
+                <td class="right">${fmt(r.totalPrincipal, decimals)}</td>
+                <td class="right">${fmt(r.interest, decimals)}</td>
+                <td class="right">${fmt(r.balanceBefore, decimals)}</td>
+                <td class="right">${fmt(r.balanceAfter, decimals)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+      return;
+    }
+
+    // Yearly
+    wrap.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>年度<br/><span class="muted">Year #</span></th>
+            <th class="right">年度投入<br/><span class="muted">Contrib</span></th>
+            <th class="right">年度利息<br/><span class="muted">Interest</span></th>
+            <th class="right">年末總資產<br/><span class="muted">End balance</span></th>
+            <th>年末年紀<br/><span class="muted">End age</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          ${yearlyRows.map(y => `
+            <tr>
+              <td>${y.year}</td>
+              <td class="right">${fmt(y.contrib, decimals)}</td>
+              <td class="right">${fmt(y.interest, decimals)}</td>
+              <td class="right">${fmt(y.endBalance, decimals)}</td>
+              <td>${y.endAge.toFixed(2)}</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    `;
+  }
+
+  // Tabs
+  document.querySelectorAll(".tab").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      calculate();
+    });
+  });
+
+  // Buttons
+  $("calcBtn").addEventListener("click", calculate);
+  $("resetBtn").addEventListener("click", () => {
+    $("freqMonths").value = 3;
+    $("rate").value = 0.02;
+    $("monthly").value = 5000;
+    $("startAge").value = 25;
+    $("years").value = 20;
+    $("interestTiming").value = "end";
+    $("decimals").value = 2;
+    calculate();
+  });
+
+  // Auto-calc on change
+  ["freqMonths","rate","monthly","startAge","years","interestTiming","decimals"].forEach(id => {
+    $(id).addEventListener("input", () => calculate());
+    $(id).addEventListener("change", () => calculate());
+  });
+
+  // Initial render
+  calculate();
+})();
+</script>
+</body>
+</html>
