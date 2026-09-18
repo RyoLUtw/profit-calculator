@@ -28,7 +28,7 @@
     }
     .primary { background: #2f5cff; color: white; }
     .ghost { background: #eef1ff; color: #2f5cff; }
-    .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
     .stat {
       background: #fafbff; border: 1px solid #eceffd; border-radius: 12px; padding: 12px;
     }
@@ -49,6 +49,13 @@
     .right { text-align: right; }
     .muted { color: #666; }
     .footerBtns { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+    .expenses { margin-top: 20px; border-top: 1px solid #e6e8ef; padding-top: 16px; }
+    .expenseHeading { display: flex; align-items: center; justify-content: space-between; }
+    .expenseHeading h2 { margin: 0; font-size: 18px; }
+    .expenseRow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 10px; align-items: end; margin-top: 12px; }
+    .expenseRow input { min-width: 0; width: 100%; box-sizing: border-box; }
+    .expenseError { color: #b42318; }
+    @media (max-width: 520px) { .expenseRow { gap: 6px; } .expenseRow input { padding: 10px 6px; } }
     @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, minmax(0,1fr)); } .stats { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -69,6 +76,11 @@
         </div>
 
         <div class="field">
+          <label for="startingAmount">起始金額 / Starting amount</label>
+          <input id="startingAmount" type="number" min="0" step="0.01" value="0" />
+        </div>
+
+        <div class="field">
           <label>每個月投入金額 / Monthly contribution</label>
           <input id="monthly" type="number" step="1" value="5000" />
         </div>
@@ -79,7 +91,7 @@
         </div>
 
         <div class="field">
-          <label>投資年數 / Investment years</label>
+          <label>投入年數 / Contribution years</label>
           <input id="years" type="number" min="1" step="1" value="20" />
         </div>
 
@@ -109,11 +121,23 @@
         </div>
       </div>
 
+      <section class="expenses" aria-labelledby="expensesTitle">
+        <div class="expenseHeading">
+          <h2 id="expensesTitle">開支</h2>
+          <button class="ghost" id="addExpenseBtn" type="button" aria-label="新增開支">+</button>
+        </div>
+        <p class="note">每項開支按月扣除，由開始年齡起至結束年齡前（例如 25 至 26 歲，共 12 個月）。</p>
+        <div id="expenseRows"></div>
+        <p class="note" id="expenseEmpty">尚未新增開支，按 + 新增。</p>
+        <p class="note expenseError" id="expenseError" role="alert" hidden></p>
+      </section>
+
       <div class="stats" id="stats"></div>
 
       <div class="note">
         <b>Assumption / 假設：</b>「單次利率」是<strong>每個複利期</strong>的利率（例如每 3 個月複利一次，0.02 表示每 3 個月 +2%）。
-        每個月投入金額會在每個月加入資產；利息在每個複利期邊界套用一次。
+        起始金額於投資開始時加入資產並計入總本金。每個月投入金額會在每個月加入資產；利息在每個複利期邊界套用一次。
+        投入年數結束後停止每月投入，資產繼續計息；如開支結束年齡較晚，計算會延長至最後一項開支的結束年齡。
       </div>
 
       <div class="tabs">
@@ -144,6 +168,28 @@
     return Number.isFinite(v) ? v : 0;
   }
 
+  let expenseId = 0;
+  function addExpense() {
+    const id = ++expenseId;
+    const row = document.createElement("div");
+    row.className = "expenseRow";
+    row.innerHTML = `
+      <div class="field"><label for="expenseAmount${id}">每月金額</label><input id="expenseAmount${id}" data-field="amount" type="number" min="0" step="0.01" value="0" required /></div>
+      <div class="field"><label for="expenseStart${id}">開始年齡</label><input id="expenseStart${id}" data-field="start" type="number" min="0" step="1" required /></div>
+      <div class="field"><label for="expenseEnd${id}">結束年齡</label><input id="expenseEnd${id}" data-field="end" type="number" min="0" step="1" required /></div>
+      <button class="ghost" type="button" aria-label="刪除此項開支">刪除</button>`;
+    row.querySelector('[data-field="start"]').value = Math.max(0, safeNum($("startAge").value));
+    row.querySelector('[data-field="end"]').value = Math.max(0, safeNum($("startAge").value)) + Math.max(1, Math.floor(safeNum($("years").value)));
+    row.addEventListener("input", calculate);
+    row.querySelector("button").addEventListener("click", () => {
+      row.remove();
+      calculate();
+    });
+    $("expenseRows").appendChild(row);
+    calculate();
+    row.querySelector("input").focus();
+  }
+
   function buildCSV(rows) {
     const esc = (v) => {
       const s = String(v ?? "");
@@ -168,16 +214,41 @@
     const freqMonths = Math.max(1, Math.floor(safeNum($("freqMonths").value)));
     const rate = safeNum($("rate").value);
     const monthly = Math.max(0, safeNum($("monthly").value));
+    const startingAmount = Math.max(0, safeNum($("startingAmount").value));
     const startAge = safeNum($("startAge").value);
     const years = Math.max(1, Math.floor(safeNum($("years").value)));
     const timing = $("interestTiming").value; // "end" | "begin"
     const decimals = Math.max(0, Math.floor(safeNum($("decimals").value)));
 
-    const totalMonths = years * 12;
+    const expenses = [];
+    let invalidExpense = false;
+    document.querySelectorAll(".expenseRow").forEach(row => {
+      const inputs = Array.from(row.querySelectorAll("input"));
+      const [amount, start, end] = inputs.map(input => Number(input.value));
+      const invalid = inputs.some(input => !input.validity.valid) || end <= start;
+      inputs.forEach(input => input.setAttribute("aria-invalid", String(invalid)));
+      invalidExpense ||= invalid;
+      expenses.push({ amount, start, end });
+    });
+    $("expenseEmpty").hidden = expenses.length > 0;
+    $("expenseError").hidden = !invalidExpense;
+    $("expenseError").textContent = invalidExpense ? "請輸入有效的非負金額及整數年齡，結束年齡必須大於開始年齡。" : "";
+    $("csvPeriodBtn").disabled = invalidExpense;
+    $("csvYearBtn").disabled = invalidExpense;
+    if (invalidExpense) {
+      $("stats").innerHTML = "";
+      $("tableWrap").innerHTML = "";
+      return;
+    }
+
+    const contributionMonths = years * 12;
+    const totalMonths = expenses.reduce((months, expense) =>
+      Math.max(months, Math.ceil((expense.end - startAge) * 12)), contributionMonths);
     const periods = Math.ceil(totalMonths / freqMonths);
 
-    let balance = 0;
-    let totalPrincipal = 0;
+    let balance = startingAmount;
+    let totalPrincipal = startingAmount;
+    let totalExpenses = 0;
 
     const perPeriodRows = [];
     const yearly = new Map(); // yearIndex -> aggregate
@@ -185,7 +256,7 @@
     for (let p = 1; p <= periods; p++) {
       const startMonth = (p - 1) * freqMonths + 1;
       const endMonth = Math.min(p * freqMonths, totalMonths);
-      const monthsInThisPeriod = endMonth - startMonth + 1;
+      const contributionMonthsInPeriod = Math.max(0, Math.min(endMonth, contributionMonths) - startMonth + 1);
 
       const investYear = Math.floor((endMonth - 1) / 12) + 1; // 1-based
       const ageAtPeriod = startAge + (endMonth / 12);
@@ -200,9 +271,17 @@
       }
 
       // Contributions during the months of this period
-      const contribution = monthly * monthsInThisPeriod;
+      const contribution = monthly * contributionMonthsInPeriod;
       totalPrincipal += contribution;
       balance += contribution;
+
+      let expense = 0;
+      for (let month = startMonth; month <= endMonth; month++) {
+        const age = startAge + (month - 1) / 12;
+        expense += expenses.reduce((sum, item) => sum + (age >= item.start && age < item.end ? item.amount : 0), 0);
+      }
+      totalExpenses += expense;
+      balance -= expense;
 
       if (timing === "end") {
         // Interest after contributions
@@ -219,6 +298,7 @@
         investYear,
         ageAtPeriod,
         contribution,
+        expense,
         totalPrincipal,
         interest,
         balanceBefore,
@@ -230,6 +310,7 @@
         yearly.set(investYear, {
           year: investYear,
           contrib: 0,
+          expense: 0,
           interest: 0,
           endBalance: 0,
           endAge: 0
@@ -237,13 +318,14 @@
       }
       const y = yearly.get(investYear);
       y.contrib += contribution;
+      y.expense += expense;
       y.interest += interest;
       // If multiple periods end in same year, keep latest endBalance/endAge
       y.endBalance = balanceAfter;
       y.endAge = ageAtPeriod;
     }
 
-    const totalInterest = balance - totalPrincipal;
+    const totalInterest = balance - totalPrincipal + totalExpenses;
 
     // Stats
     $("stats").innerHTML = `
@@ -254,6 +336,10 @@
       <div class="stat">
         <div class="k">總利息 / Total interest earned</div>
         <div class="v">${fmt(totalInterest, decimals)}</div>
+      </div>
+      <div class="stat">
+        <div class="k">總開支 / Total expenses</div>
+        <div class="v">${fmt(totalExpenses, decimals)}</div>
       </div>
       <div class="stat">
         <div class="k">期末總資產 / Ending balance</div>
@@ -267,20 +353,21 @@
 
     // CSV hooks
     $("csvPeriodBtn").onclick = () => {
-      const header = ["Period", "Months", "投資年度(Year #)", "該期年紀(Age)", "每期投入(Contribution)", "總本金(Total Principal)", "每期利息(Interest)", "Balance Before", "Balance After"];
+      const header = ["Period", "Months", "投資年度(Year #)", "該期年紀(Age)", "每期投入(Contribution)", "每期開支(Expenses)", "總本金(Total Principal)", "每期利息(Interest)", "Balance Before", "Balance After"];
       const rows = perPeriodRows.map(r => [
         r.period, r.months, r.investYear, r.ageAtPeriod.toFixed(2),
-        r.contribution.toFixed(decimals), r.totalPrincipal.toFixed(decimals),
+        r.contribution.toFixed(decimals), r.expense.toFixed(decimals), r.totalPrincipal.toFixed(decimals),
         r.interest.toFixed(decimals), r.balanceBefore.toFixed(decimals), r.balanceAfter.toFixed(decimals)
       ]);
       downloadText("compound_per_period.csv", buildCSV([header, ...rows]));
     };
 
     $("csvYearBtn").onclick = () => {
-      const header = ["年度(Year #)", "年度投入(Contrib)", "年度利息(Interest)", "年末總資產(End Balance)", "年末年紀(End Age)"];
+      const header = ["年度(Year #)", "年度投入(Contrib)", "年度開支(Expenses)", "年度利息(Interest)", "年末總資產(End Balance)", "年末年紀(End Age)"];
       const yRows = Array.from(yearly.values()).sort((a,b)=>a.year-b.year).map(y => [
         y.year,
         y.contrib.toFixed(decimals),
+        y.expense.toFixed(decimals),
         y.interest.toFixed(decimals),
         y.endBalance.toFixed(decimals),
         y.endAge.toFixed(2)
@@ -302,6 +389,7 @@
               <th>投資年度<br/><span class="muted">Year #</span></th>
               <th>該期年紀<br/><span class="muted">Age</span></th>
               <th class="right">每期投入<br/><span class="muted">Contribution</span></th>
+              <th class="right">每期開支<br/><span class="muted">Expenses</span></th>
               <th class="right">總本金<br/><span class="muted">Total principal</span></th>
               <th class="right">每期利息<br/><span class="muted">Interest</span></th>
               <th class="right">期初資產<br/><span class="muted">Balance before</span></th>
@@ -316,6 +404,7 @@
                 <td>${r.investYear}</td>
                 <td>${r.ageAtPeriod.toFixed(2)}</td>
                 <td class="right">${fmt(r.contribution, decimals)}</td>
+                <td class="right">${fmt(r.expense, decimals)}</td>
                 <td class="right">${fmt(r.totalPrincipal, decimals)}</td>
                 <td class="right">${fmt(r.interest, decimals)}</td>
                 <td class="right">${fmt(r.balanceBefore, decimals)}</td>
@@ -335,6 +424,7 @@
           <tr>
             <th>年度<br/><span class="muted">Year #</span></th>
             <th class="right">年度投入<br/><span class="muted">Contrib</span></th>
+            <th class="right">年度開支<br/><span class="muted">Expenses</span></th>
             <th class="right">年度利息<br/><span class="muted">Interest</span></th>
             <th class="right">年末總資產<br/><span class="muted">End balance</span></th>
             <th>年末年紀<br/><span class="muted">End age</span></th>
@@ -345,6 +435,7 @@
             <tr>
               <td>${y.year}</td>
               <td class="right">${fmt(y.contrib, decimals)}</td>
+              <td class="right">${fmt(y.expense, decimals)}</td>
               <td class="right">${fmt(y.interest, decimals)}</td>
               <td class="right">${fmt(y.endBalance, decimals)}</td>
               <td>${y.endAge.toFixed(2)}</td>
@@ -365,20 +456,23 @@
   });
 
   // Buttons
+  $("addExpenseBtn").addEventListener("click", addExpense);
   $("calcBtn").addEventListener("click", calculate);
   $("resetBtn").addEventListener("click", () => {
     $("freqMonths").value = 3;
     $("rate").value = 0.02;
     $("monthly").value = 5000;
+    $("startingAmount").value = 0;
     $("startAge").value = 25;
     $("years").value = 20;
     $("interestTiming").value = "end";
     $("decimals").value = 2;
+    $("expenseRows").replaceChildren();
     calculate();
   });
 
   // Auto-calc on change
-  ["freqMonths","rate","monthly","startAge","years","interestTiming","decimals"].forEach(id => {
+  ["freqMonths","rate","startingAmount","monthly","startAge","years","interestTiming","decimals"].forEach(id => {
     $(id).addEventListener("input", () => calculate());
     $(id).addEventListener("change", () => calculate());
   });
